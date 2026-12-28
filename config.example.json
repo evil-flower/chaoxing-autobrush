@@ -1,0 +1,12 @@
+{
+  "api_key": "",
+  "base_url": "https://api.deepseek.com/v1",
+  "model": "deepseek-flash",
+  "vlm": "",
+  "temperature": "0.0",
+  "max_tokens": "2080",
+  "reasoning_effort_label": "默认",
+  "reasoning_effort": "",
+  "extra_body": "",
+  "rate": 1.0
+}

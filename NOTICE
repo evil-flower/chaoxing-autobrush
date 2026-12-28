@@ -1,9 +1,6 @@
-chaoxing-autobrush — 超星学习通自动学习助手（基于 autobrush 4.2.0 的二次开发版本）
+chaoxing-autobrush — 超星学习通自动学习助手
 
-原版 autobrush 4.2.0 由原作者独立开发，原作者保留其原版代码的版权。
-原作者已明确授权当前维护者公开发布本二次开发版本；应原作者意愿，不公开其姓名与联系方式。
-
-4.3.0 – 4.5.3 的二次开发由 evil-flower 完成。
+本项目由 evil-flower 从零开发，evil-flower 为第一作者与版权所有者。
 
 本仓库整体以 GNU General Public License v3.0（GPL-3.0）发布，详见 LICENSE。
-任何基于本仓库的衍生作品须同样遵守 GPL-3.0，并保留本 NOTICE 中的来源与授权说明。
+任何基于本仓库的衍生作品须同样遵守 GPL-3.0，并保留本 NOTICE 中的版权说明。

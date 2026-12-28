@@ -1,9 +1,9 @@
 # chaoxing-autobrush —— 超星学习通自动学习助手
 # chaoxing-autobrush — Automated Learning Assistant for Chaoxing Learning Portal
 
-本项目由 **evil-flower** 从零开发，当前版本 `4.5.3`（refresh 分支），以 GPL-3.0 开源。适用于超星学习通网页端 / 泛雅·尔雅网络教学平台。
+本项目当前版本 `4.5.4`（refresh 分支），以 GPL-3.0 开源。适用于超星学习通网页端 / 泛雅·尔雅网络教学平台。
 
-> Built from scratch by **evil-flower**, currently at `4.5.3` (refresh branch), released under GPL-3.0. Works with the Chaoxing Learning Portal / Fanya & Yarya web classroom.
+> Currently at `4.5.4` (refresh branch), released under GPL-3.0. Works with the Chaoxing Learning Portal / Fanya & Yarya web classroom.
 
 浏览器页面脚本负责播放视频、翻课件、识别任务点、点选与提交；判题和验证码识别交给本地代理，再调用你自己配置的 OpenAI 兼容模型接口。
 
@@ -15,13 +15,11 @@
                                 └─▶ 你自己的模型 API
 ```
 
-## 作者与授权 / Author & License
+## 许可 / License
 
-- 本项目由 **evil-flower** 从零开发，为项目第一作者与版权所有者。
-- 版权与授权说明见 [NOTICE](NOTICE)，开源许可见 [LICENSE](LICENSE)（GPL-3.0；本项目及其衍生作品须同样以 GPL-3.0 开源）。
+本项目以 GNU General Public License v3.0（GPL-3.0）开源，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)；衍生作品须同样以 GPL-3.0 开源。
 
-> - This project was built from scratch by **evil-flower**, the first author and copyright holder.
-> - See [NOTICE](NOTICE) for copyright notice and [LICENSE](LICENSE) for the GPL-3.0 terms (this project and its derivatives must remain GPL-3.0).
+> This project is released under the GNU General Public License v3.0 (GPL-3.0); see [LICENSE](LICENSE) and [NOTICE](NOTICE). Derivatives must remain GPL-3.0.
 
 ## 快速开始 / Quick Start
 
@@ -44,8 +42,8 @@
 | 文件 / File | 说明 / Description |
 |---|---|
 | `src/launcher.py` | tkinter 启动器、内置代理、Chrome 启动与 CDP 注入、状态面板 / tkinter launcher, built-in proxy, Chrome & CDP injection, status panel |
-| `src/autobrush.user.js` | 注入页面的油猴脚本（4.5.3） / Userscript injected into the page (4.5.3) |
-| `使用说明.txt` | 4.5.3 用户手册与版本记录 / User manual and version history (Chinese) |
+| `src/autobrush.user.js` | 注入页面的油猴脚本（4.5.4） / Userscript injected into the page (4.5.4) |
+| `使用说明.txt` | 4.5.4 用户手册与版本记录 / User manual and version history (Chinese) |
 | `README-开发说明.md` | 源码结构与阅读路线 / Code structure and reading guide (Chinese) |
 | `版本登记.md` | 版本区间归属与交付物留痕 / Version ranges and release checksums (Chinese) |
 | `config.example.json` | 脱敏配置示例 / Redacted config sample |

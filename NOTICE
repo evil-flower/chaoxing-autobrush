@@ -1,6 +1,4 @@
 chaoxing-autobrush — 超星学习通自动学习助手
 
-本项目由 evil-flower 从零开发，evil-flower 为第一作者与版权所有者。
-
-本仓库整体以 GNU General Public License v3.0（GPL-3.0）发布，详见 LICENSE。
-任何基于本仓库的衍生作品须同样遵守 GPL-3.0，并保留本 NOTICE 中的版权说明。
+本项目以 GNU General Public License v3.0（GPL-3.0）发布，详见 LICENSE。
+任何基于本仓库的衍生作品须同样遵守 GPL-3.0，并保留本 NOTICE 中的许可说明。

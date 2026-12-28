@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         超星学习通自动学习助手 (autobrush)
-// @namespace    https://github.com/local/autobrush
-// @version      4.5.3
+// @namespace    https://github.com/evil-flower/chaoxing-autobrush
+// @version      4.5.4
 // @description  超星 mooc1 视频/课件自动播、弹题与章节测验自动作答、风控验证码自动识别（本地代理 + 任意 OpenAI 兼容模型）；重新识别 API + 卡死自愈，界面由启动器提供
-// @author       you
+// @author       evil-flower
 // @match        https://mooc1.chaoxing.com/mycourse/studentstudy*
 // @match        https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/stu*
 // @match        https://mooc1.chaoxing.com/antispiderShowVerify*
@@ -31,7 +31,7 @@
  *
  * 停止：localStorage 里把 enabled 改成 false，或调 window.__dshEye.stop()
  *
- * 4.4.0（基于 4.2.0 的分支版本）
+ * 4.4.0
  * ---------------------------------
  * 本脚本不在网页里注入任何界面。「重新识别」按钮在启动器窗口里，
  * 它通过 CDP 调用 window.__dshEye.refresh()（等价于 rescanTasks(true)）：

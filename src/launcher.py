@@ -30,7 +30,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 APP = "autobrush"
-VERSION = "4.5.3"   # SemVer：4.4.3 + 卡顿自愈、播放保活、默认倍速 1.0(MINOR) → 4.5.3
+VERSION = "4.5.4"   # SemVer：4.5.3 + 脚本头署名、命名空间与版本信息整理(PATCH) → 4.5.4
 CFG_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), APP)
 CFG_PATH = os.path.join(CFG_DIR, "config.json")
 

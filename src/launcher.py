@@ -30,7 +30,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 APP = "autobrush"
-VERSION = "4.5.4"   # SemVer：4.5.3 + 脚本头署名、命名空间与版本信息整理(PATCH) → 4.5.4
+VERSION = "4.5.5"   # SemVer：4.5.4 + 去除分支标注与版本信息整理(PATCH) → 4.5.5
 CFG_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), APP)
 CFG_PATH = os.path.join(CFG_DIR, "config.json")
 
@@ -691,8 +691,7 @@ def read_script_state():
 class App:
     def __init__(self):
         self.root = tk.Tk()
-        # 版本号本体只有三段数值；括号里是展示层的分支标注（准则 §9.1：分支信息不进版本号）
-        self.root.title("autobrush · 超星自动学习启动器 · %s（refresh 分支）" % VERSION)
+        self.root.title("chaoxing-autobrush · 超星自动学习启动器 · %s" % VERSION)
         self.root.geometry("620x660")
         # 不再强制置顶，窗口可以被其它窗口正常盖住
         self.root.attributes("-topmost", False)

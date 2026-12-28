@@ -1,9 +1,9 @@
 # chaoxing-autobrush —— 超星学习通自动学习助手
 # chaoxing-autobrush — Automated Learning Assistant for Chaoxing Learning Portal
 
-本项目当前版本 `4.5.4`（refresh 分支），以 GPL-3.0 开源。适用于超星学习通网页端 / 泛雅·尔雅网络教学平台。
+本项目当前版本 `4.5.5`，以 GPL-3.0 开源。适用于超星学习通网页端 / 泛雅·尔雅网络教学平台。
 
-> Currently at `4.5.4` (refresh branch), released under GPL-3.0. Works with the Chaoxing Learning Portal / Fanya & Yarya web classroom.
+> Currently at `4.5.5`, released under GPL-3.0. Works with the Chaoxing Learning Portal / Fanya & Yarya web classroom.
 
 浏览器页面脚本负责播放视频、翻课件、识别任务点、点选与提交；判题和验证码识别交给本地代理，再调用你自己配置的 OpenAI 兼容模型接口。
 
@@ -42,8 +42,8 @@
 | 文件 / File | 说明 / Description |
 |---|---|
 | `src/launcher.py` | tkinter 启动器、内置代理、Chrome 启动与 CDP 注入、状态面板 / tkinter launcher, built-in proxy, Chrome & CDP injection, status panel |
-| `src/autobrush.user.js` | 注入页面的油猴脚本（4.5.4） / Userscript injected into the page (4.5.4) |
-| `使用说明.txt` | 4.5.4 用户手册与版本记录 / User manual and version history (Chinese) |
+| `src/autobrush.user.js` | 注入页面的油猴脚本（4.5.5） / Userscript injected into the page (4.5.5) |
+| `使用说明.txt` | 4.5.5 用户手册与版本记录 / User manual and version history (Chinese) |
 | `README-开发说明.md` | 源码结构与阅读路线 / Code structure and reading guide (Chinese) |
 | `版本登记.md` | 版本区间归属与交付物留痕 / Version ranges and release checksums (Chinese) |
 | `config.example.json` | 脱敏配置示例 / Redacted config sample |

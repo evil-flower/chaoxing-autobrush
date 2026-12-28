@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         超星学习通自动学习助手 (autobrush)
 // @namespace    https://github.com/evil-flower/chaoxing-autobrush
-// @version      4.5.4
+// @version      4.5.5
 // @description  超星 mooc1 视频/课件自动播、弹题与章节测验自动作答、风控验证码自动识别（本地代理 + 任意 OpenAI 兼容模型）；重新识别 API + 卡死自愈，界面由启动器提供
 // @author       evil-flower
 // @match        https://mooc1.chaoxing.com/mycourse/studentstudy*

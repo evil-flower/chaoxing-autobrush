@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -30,7 +31,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 APP = "autobrush"
-VERSION = "4.5.5"   # SemVer：4.5.4 + 去除分支标注与版本信息整理(PATCH) → 4.5.5
+VERSION = "4.5.6"   # SemVer：只修缺陷（注入丢失自愈 + CDP 回执竞争）→ PATCH ↑
 CFG_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), APP)
 CFG_PATH = os.path.join(CFG_DIR, "config.json")
 
@@ -48,6 +49,7 @@ HOME_URL = "https://i.chaoxing.com/base"
 LOG_PATH = os.path.join(_app_dir(), "autobrush.log")
 
 STATE = {"proxy": None, "chrome": None, "ws": None}
+STATE_LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------- 配置
@@ -423,6 +425,13 @@ def start_proxy(cfg):
 # ---------------------------------------------------------------- 极简 WebSocket 客户端（CDP 用）
 
 class WS:
+    """极简 CDP WebSocket 客户端。
+
+    一个后台线程读 socket 并按 id 把回执派给等待中的 call()，所以同一个连接
+    可以多线程并发调用，也不会再把回执读丢（4.5.5 及以前用 drain 线程另抢
+    着读，和 call() 抢同一个 socket，回执被 drain 吃掉后 call() 只能空等超时）。
+    """
+
     def __init__(self, url):
         rest = url[5:]
         host, path = rest.split("/", 1)
@@ -442,13 +451,20 @@ class WS:
             if not chunk:
                 raise RuntimeError("ws handshake failed")
             buf += chunk
-        if b" 101 " not in buf.split(b"\r\n")[0]:
+        head, _, rest = buf.partition(b"\r\n\r\n")
+        if b" 101 " not in head.split(b"\r\n")[0]:
             raise RuntimeError("ws upgrade rejected: %r" % buf[:80])
-        self.buf = b""
+        self.buf = rest
+        self._id = 0
+        self._lock = threading.Lock()
+        self._send_lock = threading.Lock()
+        self._pending = {}
+        self._closed = False
+        self.sock.settimeout(None)
+        threading.Thread(target=self._reader, daemon=True).start()
 
-    def send(self, text):
-        data = text.encode("utf-8")
-        head = b"\x81"
+    def _send_frame(self, opcode, data):
+        head = bytes([0x80 | opcode])
         n = len(data)
         if n < 126:
             head += bytes([0x80 | n])
@@ -457,10 +473,17 @@ class WS:
         else:
             head += bytes([0x80 | 127]) + struct.pack(">Q", n)
         mask = os.urandom(4)
-        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+        frame = head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        with self._send_lock:
+            self.sock.sendall(frame)
+
+    def send(self, text):
+        self._send_frame(1, text.encode("utf-8"))
 
     def _read_exact(self, n):
         data = b""
+        if self.buf:
+            data, self.buf = self.buf[:n], self.buf[n:]
         while len(data) < n:
             chunk = self.sock.recv(n - len(data))
             if not chunk:
@@ -468,55 +491,113 @@ class WS:
             data += chunk
         return data
 
-    def recv_text(self):
-        while True:
-            b1, b2 = self._read_exact(2)
-            opcode = b1 & 0x0F
-            masked = b2 & 0x80
-            ln = b2 & 0x7F
-            if ln == 126:
-                ln = struct.unpack(">H", self._read_exact(2))[0]
-            elif ln == 127:
-                ln = struct.unpack(">Q", self._read_exact(8))[0]
-            mask = self._read_exact(4) if masked else None
-            payload = self._read_exact(ln) if ln else b""
-            if mask:
-                payload = bytes(c ^ mask[i % 4] for i, c in enumerate(payload))
-            if opcode == 1:
-                return payload.decode("utf-8", "replace")
-            if opcode == 8:
-                raise RuntimeError("ws closed")
+    def _read_frame(self):
+        b1, b2 = self._read_exact(2)
+        fin = bool(b1 & 0x80)
+        opcode = b1 & 0x0F
+        masked = b2 & 0x80
+        ln = b2 & 0x7F
+        if ln == 126:
+            ln = struct.unpack(">H", self._read_exact(2))[0]
+        elif ln == 127:
+            ln = struct.unpack(">Q", self._read_exact(8))[0]
+        mask = self._read_exact(4) if masked else None
+        payload = self._read_exact(ln) if ln else b""
+        if mask:
+            payload = bytes(c ^ mask[i % 4] for i, c in enumerate(payload))
+        return fin, opcode, payload
+
+    def _reader(self):
+        """后台读：文本帧解析成 JSON，按 id 派发给 call()；事件帧直接忽略。"""
+        parts = []
+        try:
+            while not self._closed:
+                fin, opcode, payload = self._read_frame()
+                if opcode == 9:                       # ping → pong
+                    try:
+                        self._send_frame(10, payload)
+                    except Exception:
+                        break
+                    continue
+                if opcode == 10:                      # pong
+                    continue
+                if opcode == 8:                       # close
+                    break
+                if opcode in (1, 2):
+                    parts = [payload]
+                elif opcode == 0:
+                    parts.append(payload)
+                else:
+                    continue
+                if not fin:
+                    continue
+                raw = b"".join(parts)
+                parts = []
+                try:
+                    msg = json.loads(raw.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                mid = msg.get("id")
+                if mid is None:
+                    continue
+                with self._lock:
+                    slot = self._pending.pop(mid, None)
+                if slot:
+                    slot["msg"] = msg
+                    slot["ev"].set()
+        except Exception:
+            pass
+        finally:
+            self._closed = True
+            with self._lock:
+                pend = list(self._pending.values())
+                self._pending.clear()
+            for slot in pend:
+                slot["err"] = "ws closed"
+                slot["ev"].set()
 
     def call(self, method, params=None, timeout=8):
-        """发一条 CDP 命令并等到它的回执。"""
-        self._id = getattr(self, "_id", 0) + 1
-        mid = self._id
-        self.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
-        self.sock.settimeout(timeout)
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            msg = json.loads(self.recv_text())
-            if msg.get("id") == mid:
-                if "error" in msg:
-                    raise RuntimeError("%s: %s" % (method, msg["error"].get("message")))
-                return msg.get("result", {})
-        raise RuntimeError("%s: 超时" % method)
-
-    def drain(self):
-        """后台读，避免服务端发送缓冲塞满。"""
+        """发一条 CDP 命令并等到它的回执（可多线程并发调用）。"""
+        slot = {"ev": threading.Event()}
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("%s: 连接已关闭" % method)
+            self._id += 1
+            mid = self._id
+            self._pending[mid] = slot
         try:
-            while True:
-                chunk = self.sock.recv(65536)
-                if not chunk:
-                    return
-        except Exception:
-            return
+            self.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
+        except Exception as exc:  # noqa: BLE001
+            with self._lock:
+                self._pending.pop(mid, None)
+            raise RuntimeError("%s: %s" % (method, exc))
+        if not slot["ev"].wait(timeout):
+            with self._lock:
+                self._pending.pop(mid, None)
+            raise RuntimeError("%s: 超时" % method)
+        if slot.get("err"):
+            raise RuntimeError("%s: %s" % (method, slot["err"]))
+        msg = slot.get("msg") or {}
+        if "error" in msg:
+            raise RuntimeError("%s: %s" % (method, msg["error"].get("message")))
+        return msg.get("result", {})
+
+    @property
+    def closed(self):
+        return self._closed
 
     def close(self):
+        self._closed = True
         try:
             self.sock.close()
         except Exception:
             pass
+        with self._lock:
+            pend = list(self._pending.values())
+            self._pending.clear()
+        for slot in pend:
+            slot["err"] = "ws closed"
+            slot["ev"].set()
 
 
 # ---------------------------------------------------------------- Chrome / CDP
@@ -538,6 +619,31 @@ def find_chrome():
 def http_json(url, timeout=3):
     with urllib.request.urlopen(url, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+# 页面脚本认的页面：与 autobrush.user.js 开头的守卫保持一致
+STUDY_PATH = "/mycourse/studentstudy"
+VERIFY_PATH_RE = re.compile(r"antispiderShowVerify|processVerify")
+
+# 当前文档里脚本的状态：eye=window.__dshEye 已就绪（能调 refresh），
+# started=脚本跑过（验证码页会先停下来解验证码，还没挂 __dshEye，不能当成没注入）
+PROBE_JS = (
+    "(function(){try{return JSON.stringify({ready:document.readyState,"
+    "eye:!!(window.__dshEye&&window.__dshEye.refresh),"
+    "started:!!window.__dshEyeStarted});}catch(e){return ''}})()"
+)
+
+
+def _is_mooc1_page(url):
+    """这个 URL 是不是页面脚本会工作的页面（mooc1 学习页 / 验证码页）。"""
+    try:
+        u = urllib.parse.urlparse(url or "")
+    except Exception:
+        return False
+    host = (u.hostname or "").lower()
+    if host != "mooc1.chaoxing.com":
+        return False
+    return (u.path or "").startswith(STUDY_PATH) or bool(VERIFY_PATH_RE.search(url or ""))
 
 
 def inject(script, log, rate=1.0):
@@ -595,45 +701,127 @@ def inject(script, log, rate=1.0):
         if not port_up(20):
             raise RuntimeError("调试端口没起来，可能被杀软或 Chrome 自身的沙箱拦住了")
 
-    # 关键：注入要覆盖「所有标签页」，不只是启动时那一个。
-    # 超星点课程常开新标签页，新 target 不会被老的注册覆盖，所以要盯着上新。
-    STATE["ws"] = {}
-    STATE["seen"] = set()
+    # 重新点「启动」时作废旧连接、旧 watcher，免得两套注入互相打架（旧 watcher 靠 gen 退出）
+    old_ws = STATE.get("ws") or {}
+    with STATE_LOCK:
+        STATE["gen"] = STATE.get("gen", 0) + 1
+        gen = STATE["gen"]
+        STATE["ws"] = {}
+        STATE["seen"] = set()
+        STATE["meta"] = {}
+    for w in old_ws.values():
+        try:
+            w.close()
+        except Exception:
+            pass
+
+    def probe(ws, timeout=4):
+        """读页面里的脚本状态；正在跳转 / 上下文没建好时返回 None，下一轮再看。"""
+        try:
+            r = ws.call("Runtime.evaluate",
+                        {"expression": PROBE_JS, "returnByValue": True},
+                        timeout=timeout)
+        except Exception:
+            return None
+        raw = (r.get("result") or {}).get("value")
+        if not isinstance(raw, str) or not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return None
+
+    def ensure(tid, url, ws):
+        """页面已经加载完却没跑脚本 → 刷新一次让它重新加载。
+
+        addScriptToEvaluateOnNewDocument 只对「注册之后」的新文档生效：如果某个
+        标签页是在注册的同一瞬间开始导航的，这页可能永远缺脚本，以前只能靠用户
+        手动 F5。这里每轮巡检补上。节流：同一页 6 秒内不重复刷，连续补救无效
+        放宽到 30 秒，避免刷新风暴。
+        """
+        if not _is_mooc1_page(url):
+            return
+        info = probe(ws)
+        if not info:
+            return
+        if info.get("eye") or info.get("started"):
+            with STATE_LOCK:
+                meta = STATE["meta"].get(tid)
+                if meta:
+                    meta["miss"] = 0
+            return
+        if info.get("ready") != "complete":
+            return                          # 还在加载，等加载完再看
+        now = time.time()
+        with STATE_LOCK:
+            if gen != STATE.get("gen"):
+                return
+            meta = STATE["meta"].setdefault(tid, {})
+            miss = meta.get("miss", 0)
+            wait = 6 if miss < 3 else 30
+            if now - meta.get("reloadAt", 0) < wait:
+                return
+            meta["reloadAt"] = now
+            meta["miss"] = miss + 1
+        try:
+            ws.call("Page.reload", timeout=6)
+            log("页面里没跑脚本，已刷新让它生效：%s" % (url or "")[:50])
+        except Exception as exc:  # noqa: BLE001
+            log("刷新页面失败：%s" % str(exc)[:40])
 
     def bind(target):
         tid = target.get("id")
-        if not tid or tid in STATE["seen"]:
+        url = target.get("url") or ""
+        if not tid:
             return False
+        with STATE_LOCK:
+            if gen != STATE.get("gen") or tid in (STATE.get("ws") or {}):
+                return False
+        ws = None
         try:
             ws = WS(target["webSocketDebuggerUrl"])
             ws.call("Page.enable")
             ws.call("Page.addScriptToEvaluateOnNewDocument", {"source": script})
-            STATE["ws"][tid] = ws
-            STATE["seen"].add(tid)
-            threading.Thread(target=ws.drain, daemon=True).start()
-            log("已绑定标签页：%s" % (target.get("url", "")[:60] or "(空白页)"))
-
-            # 已经打开的页面不会回溯执行，补一次刷新（只刷 mooc1，别打扰登录页）
-            try:
-                r = ws.call("Runtime.evaluate", {
-                    "expression": "!!(window.__dshEye || window.__dshEyeStarted)",
-                    "returnByValue": True})
-                if not r.get("result", {}).get("value") and "mooc1.chaoxing.com" in target.get("url", ""):
-                    ws.call("Page.reload")
-                    log("已刷新该页让脚本生效：%s" % target.get("url", "")[:50])
-            except Exception:
-                pass
-            return True
         except Exception as exc:  # noqa: BLE001
             log("绑定标签页失败：%s" % exc)
+            if ws:
+                ws.close()
             return False
+        with STATE_LOCK:
+            if gen != STATE.get("gen"):
+                ws.close()
+                return False
+            STATE["ws"][tid] = ws
+            STATE["seen"].add(tid)
+            STATE["meta"][tid] = {"url": url}
+        log("已绑定标签页：%s" % (url[:60] or "(空白页)"))
+        # 注册只对之后的新文档生效；这页要是已经加载完了，立刻看一眼脚本在不在
+        ensure(tid, url, ws)
+        return True
 
     def watcher():
         while True:
+            with STATE_LOCK:
+                if gen != STATE.get("gen"):
+                    return
             try:
                 for t in http_json("http://127.0.0.1:%d/json/list" % CDP_PORT, timeout=2):
-                    if t.get("type") == "page":
+                    with STATE_LOCK:
+                        if gen != STATE.get("gen"):
+                            return
+                    if t.get("type") != "page":
+                        continue
+                    tid = t.get("id")
+                    url = t.get("url") or ""
+                    with STATE_LOCK:
+                        ws = (STATE.get("ws") or {}).get(tid)
+                        meta = (STATE.get("meta") or {}).get(tid)
+                        if meta is not None:
+                            meta["url"] = url
+                    if ws is None or ws.closed:
                         bind(t)
+                    else:
+                        ensure(tid, url, ws)
             except Exception:
                 pass
             time.sleep(2)
@@ -666,6 +854,47 @@ def script_source():
 
 # ---------------------------------------------------------------- GUI
 
+def reinject_pages(pages, min_interval=6.0):
+    """学习页里找不到脚本时的兜底：重新登记注入并刷新该页。
+
+    返回 (已刷新页数, 因节流跳过的页数)。优先用绑定时那条长连接发 Page.reload，
+    同一连接上的注入注册必然覆盖重载出来的新文档；没绑定的页就地注册再刷。
+    """
+    done = 0
+    skipped = 0
+    now = time.time()
+    with STATE_LOCK:
+        ws_map = dict(STATE.get("ws") or {})
+        meta_map = STATE.get("meta") or {}
+    for t in pages:
+        tid = t.get("id")
+        if not tid:
+            continue
+        meta = meta_map.get(tid)
+        if meta is not None and now - meta.get("reloadAt", 0) < min_interval:
+            skipped += 1
+            continue
+        ws = ws_map.get(tid)
+        own = False
+        try:
+            if ws is None or ws.closed:
+                ws = WS(t["webSocketDebuggerUrl"])
+                own = True
+                ws.call("Page.enable")
+                ws.call("Page.addScriptToEvaluateOnNewDocument", {"source": script_source()})
+            ws.call("Page.reload", timeout=6)
+            done += 1
+            if meta is not None:
+                meta["reloadAt"] = now
+                meta["miss"] = meta.get("miss", 0) + 1
+        except Exception:
+            pass
+        finally:
+            if own and ws is not None:
+                ws.close()
+    return done, skipped
+
+
 def read_script_state():
     """从已绑定的学习页里读脚本状态（localStorage['dsh-eye-runner']）。"""
     try:
@@ -676,16 +905,28 @@ def read_script_state():
     pages = [t for t in targets if "mooc1.chaoxing.com" in t.get("url", "")]
     if not pages:
         return None, "还没打开学习页 —— 去 Chrome 里点进一节课"
-    try:
-        ws = WS(pages[0]["webSocketDebuggerUrl"])
-        r = ws.call("Runtime.evaluate", {
-            "expression": "localStorage.getItem('dsh-eye-runner')",
-            "returnByValue": True}, timeout=4)
-        ws.close()
-        raw = r.get("result", {}).get("value") or ""
-        return (json.loads(raw) if raw else None), ""
-    except Exception as exc:  # noqa: BLE001
-        return None, str(exc)[:60]
+    with STATE_LOCK:
+        bound = dict(STATE.get("ws") or {})
+    err = ""
+    for t in pages:
+        ws = bound.get(t.get("id"))
+        own = False
+        try:
+            if ws is None or ws.closed:
+                ws = WS(t["webSocketDebuggerUrl"])
+                own = True
+            r = ws.call("Runtime.evaluate", {
+                "expression": "localStorage.getItem('dsh-eye-runner')",
+                "returnByValue": True}, timeout=4)
+            raw = (r.get("result") or {}).get("value") or ""
+            if raw:
+                return json.loads(raw), ""
+        except Exception as exc:  # noqa: BLE001
+            err = str(exc)[:60]
+        finally:
+            if own and ws is not None:
+                ws.close()
+    return None, err
 
 
 class App:
@@ -932,10 +1173,15 @@ class App:
                     hit = 0
                     total = 0
                     todo = 0
+                    with STATE_LOCK:
+                        bound = dict(STATE.get("ws") or {})
                     for t in pages:
-                        ws = None
+                        ws = bound.get(t.get("id"))
+                        own = False
                         try:
-                            ws = WS(t["webSocketDebuggerUrl"])
+                            if ws is None or ws.closed:
+                                ws = WS(t["webSocketDebuggerUrl"])
+                                own = True
                             r = ws.call("Runtime.evaluate",
                                         {"expression": expr, "returnByValue": True},
                                         timeout=6)
@@ -949,7 +1195,7 @@ class App:
                         except Exception:
                             pass
                         finally:
-                            if ws:
+                            if own and ws is not None:
                                 try:
                                     ws.close()
                                 except Exception:
@@ -957,7 +1203,16 @@ class App:
                     if hit:
                         msg = "已重新识别 %d 个任务点，%d 个未完成，自动继续" % (total, todo)
                     else:
-                        msg = "学习页里没有脚本，请先点「启动」并刷新学习页"
+                        # 页面里没脚本（这页加载时还没注册上注入）：直接重新注入并刷新，
+                        # 不再只丢一句提示让用户自己按 F5
+                        study_pages = [t for t in pages if _is_mooc1_page(t.get("url") or "")]
+                        reloaded, skipped = reinject_pages(study_pages or pages)
+                        if reloaded:
+                            msg = "学习页里没有脚本，已重新注入并刷新 %d 个页面，稍候自动开始" % reloaded
+                        elif skipped:
+                            msg = "页面刚刷新过、还在加载，稍等几秒再点"
+                        else:
+                            msg = "学习页里没有脚本，刷新失败：请点「启动」后按 F5 刷新学习页"
         except Exception as exc:  # noqa: BLE001
             msg = "刷新失败：%s" % str(exc)[:40]
 
@@ -1081,8 +1336,12 @@ class App:
         except Exception:
             pass
         try:
-            if STATE["ws"]:
-                STATE["ws"].close()
+            with STATE_LOCK:
+                STATE["gen"] = STATE.get("gen", 0) + 1       # 让巡检线程退出
+                ws_map = dict(STATE.get("ws") or {})
+                STATE["ws"] = {}
+            for w in ws_map.values():
+                w.close()
         except Exception:
             pass
         self.root.destroy()

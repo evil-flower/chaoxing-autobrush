@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         超星学习通自动学习助手 (autobrush)
 // @namespace    https://github.com/evil-flower/chaoxing-autobrush
-// @version      4.5.5
+// @version      4.5.6
 // @description  超星 mooc1 视频/课件自动播、弹题与章节测验自动作答、风控验证码自动识别（本地代理 + 任意 OpenAI 兼容模型）；重新识别 API + 卡死自愈，界面由启动器提供
 // @author       evil-flower
 // @match        https://mooc1.chaoxing.com/mycourse/studentstudy*
@@ -16,6 +16,13 @@
 /**
  * 说明
  * ----
+ * 4.5.6 新增「解码/加载错误自愈」：播放器报「视频文件损坏或使用了浏览器不支持
+ *   的功能，播放终止」（video.error 非空、currentTime 钉死在坏点）时，不再走
+ *   卡顿自愈的「重识别 → 整页重载」——坏点在文件里的位置固定，重载后同一处照样
+ *   报错，反而变成反复刷新、招来风控验证码。改为原地恢复：清播放器错误 →
+ *   重新加载 → 把进度钉到坏点之后几秒从后续关键帧接着播；连试 5 次不行冷却
+ *   60 秒再试，全程不刷新页面。
+ *
  * 这个脚本只做「机械劳动」：播放视频、滚动课件、识别任务点、解析被字体混淆的题干、
  * 点选选项、提交、翻下一节。判断题目的部分交给本地代理 ask-proxy.py（可接任意
  * OpenAI 兼容接口），代理不可用时会回落到本地规则。
@@ -272,7 +279,7 @@
    */
   var KICK_MIN = 500;
   function kickPlay(v) {
-    if (!v || v.ended || !v.paused) return;
+    if (!v || v.ended || !v.paused || v.error) return;
     var now = Date.now();
     if (v.__dshKickAt && now - v.__dshKickAt < KICK_MIN) return;
     v.__dshKickAt = now;
@@ -689,7 +696,9 @@
     // stallHold = 已经放弃自动救的终态；重新识别就重来一遍
     // 注意：rateLocked / stallN / stallReloads 故意不在这里 —— 自动自愈也要
     // 保持 1.0x 锁定，否则「降速 → rescan → 又提速 → 又卡」死循环。
-    'stallHold'
+    'stallHold',
+    // 解码错误自愈的计数也一并清零：手动重新识别 = 从头再试
+    'errKey', 'errN', 'errAt'
   ];
 
   function resetRuntime() {
@@ -700,6 +709,7 @@
     window.__rateState = null;   // 重新识别时允许再试一次倍速
     window.__stallTrack = null;  // 卡顿采样重新开始
     window.__dshTarget = null;   // 旧的播放目标作废，别让它继续抢播
+    window.__errHealUntil = 0;   // 解码错误自愈的钉进度循环作废
     window.__corpus = '';
     ansSince = 0;
     try {
@@ -845,6 +855,83 @@
     return true;
   }
 
+  // ---------- 三点七、解码/加载错误自愈（4.5.6） ----------
+  // 播放器报「视频文件损坏或是该视频使用了你的浏览器不支持的功能，播放终止」时，
+  // video.error 非空、currentTime 钉死在坏点。旧的卡顿自愈只会在 20 秒后重识别，
+  // 再 20 秒整页重载；可坏点在文件里的位置是固定的，重载后同一位置照样报错，
+  // 结果变成「重载 → 卡 20 秒 → 再重载」的死循环，反而把风控验证码招来。
+  // 现在改成原地恢复：清掉播放器错误 → 重新加载 → 把进度钉在坏点之后几秒，
+  // 让解码器从后面的关键帧起播（实测能越过坏点继续播）。全程不刷新页面；
+  // 连续多次仍不行就 60 秒后再试，不再整页重载。
+  var ERR_SKIP_BASE = 4;       // 第一次跳过坏点 4 秒
+  var ERR_SKIP_STEP = 4;       // 每失败一次多跳 4 秒
+  var ERR_SKIP_MAX = 30;
+  var ERR_MAX_TRY = 5;         // 连试 5 次仍报错 → 冷却 60 秒再来一轮
+  var ERR_HOLD_MS = 60000;
+
+  function healKey(v) {
+    // 去掉会过期的签名参数，只留对象 id 那段当「这是不是同一个视频」的指纹
+    try {
+      return String(v.currentSrc || v.src || '')
+        .replace(/[?&](at_|ak_|ad_)=[^&]*/g, '').slice(-48);
+    } catch (e) { return ''; }
+  }
+
+  function healMediaError(s, v) {
+    if (window.__errHealUntil && Date.now() < window.__errHealUntil) return true;
+    var now = Date.now();
+    var ct = Number(v.currentTime) || 0;
+    var dur = Number(v.duration) || 0;
+    var key = healKey(v);
+    var attempt = s.errN || 0;
+
+    if (s.errKey !== key) { s.errKey = key; s.errN = 0; attempt = 0; }
+
+    if (attempt >= ERR_MAX_TRY) {
+      if (s.errAt && now - s.errAt < ERR_HOLD_MS) {
+        s.note = 'VIDEO_ERROR_HOLD';
+        save(s);
+        return true;
+      }
+      attempt = 0;              // 冷却时间到，再试一轮
+    }
+
+    var skip = Math.min(ERR_SKIP_BASE + ERR_SKIP_STEP * attempt, ERR_SKIP_MAX);
+    var want = ct + skip;
+    if (dur && want > dur - 2) want = Math.max(0, dur - 1);
+    if (want <= ct) { s.note = 'VIDEO_ERROR_HOLD'; save(s); return true; }
+
+    s.errN = attempt + 1;
+    s.errAt = now;
+    log(s, 'media error ' + (v.error ? v.error.code : '?') + ' @' + Math.round(ct) +
+      's -> skip to ' + Math.round(want) + 's (try ' + s.errN + ')');
+    save(s);
+
+    var w = v.ownerDocument.defaultView || window;
+    try {
+      var p = (w.videojs && w.videojs.getPlayers && w.videojs.getPlayers()['video']) || v.player || null;
+      if (p && p.error) p.error(null);     // 去掉 video.js 的错误弹层与 vjs-error 状态
+    } catch (e) {}
+    try { v.load(); } catch (e) {}
+
+    // 播放器可能在 loadedmetadata 之后把进度拉回「上次观看位置」，所以接下来
+    // 几秒内反复把 currentTime 钉到 want，钉住（或出错）为止。
+    var deadline = Date.now() + 4500;
+    window.__errHealUntil = deadline;
+    (function pin() {
+      try {
+        if (!v.error && Math.abs(v.currentTime - want) > 1.2) v.currentTime = want;
+        if (v.paused && !v.ended && !v.error) kickPlay(v);
+        if (Date.now() < deadline && !v.error && Math.abs(v.currentTime - want) > 1.2) {
+          setTimeout(pin, 180);
+        } else {
+          window.__errHealUntil = 0;
+        }
+      } catch (e) { window.__errHealUntil = 0; }
+    })();
+    return true;
+  }
+
   // ---------- 四、主循环 ----------
 
   /**
@@ -908,6 +995,11 @@
       s.stallReloads = 0;
       s.stallHold = 0;
       window.__stallTrack = null;
+      // 换了一节：解码错误自愈的计数也重新来
+      s.errKey = '';
+      s.errN = 0;
+      s.errAt = 0;
+      window.__errHealUntil = 0;
       log(s, 'advance -> next section');
     } else if (!next) {
       s.note = 'all-done-no-next';
@@ -1206,11 +1298,17 @@
       pct = adur ? Math.round(activeVideo.currentTime / adur * 100) : 0;
     }
 
+    // ---- 解码/加载错误自愈（4.5.6）----
+    // 视频报错（v.error 非空）时走原地恢复，别让它落进下面的卡顿自愈去刷页面。
+    if (activeVideo && activeVideo.error) {
+      if (healMediaError(s, activeVideo)) return;
+    }
+
     // ---- 播放卡顿自愈（4.5.3）----
     // activeVideo 是「未完成任务点里该播的那个」。只要它 currentTime 20 秒
     // 不往前走，就按 handleStall 的两级策略处理：先降 1.0x 再重新识别，
     // 不行才整页重载。加载中的（activating）交给下面的 LOAD_VIDEO 超时逻辑。
-    if (activeVideo && !activating && !activeVideo.ended) {
+    if (activeVideo && !activating && !activeVideo.ended && !activeVideo.error) {
       var stalledFor = stallFor(activeVideo);
       if (stalledFor >= STALL_MS) {
         if (s.stallHold) {
@@ -1435,10 +1533,10 @@
   function stuckLimit(n) {
     n = String(n || '');
     // 终点、正常过渡、风控冷却、必须人工处理的、卡顿自愈已放弃的：不自动干预
-    if (/^(cooldown|all-done-no-next|advanced|skipped|advance|popup-answered|quiz-submitted|CAPTCHA_MANUAL|NEEDS_HUMAN:link|STALL_HOLD)/.test(n)) return 0;
+    if (/^(cooldown|all-done-no-next|advanced|skipped|advance|popup-answered|quiz-submitted|CAPTCHA_MANUAL|NEEDS_HUMAN:link|STALL_HOLD|VIDEO_ERROR_HOLD)/.test(n)) return 0;
     if (/^VIDEO /.test(n)) return 180000;       // 三分钟进度纹丝不动
     if (/^DOCSCROLL/.test(n)) return 180000;    // 课件类可能要等平台计时
-    if (/^(NEEDS_AI:|answering|POPUP_NEEDS_MOUSE|QUIZ_STUCK)/.test(n)) return 120000;
+    if (/^(NEEDS_AI:|answering|POPUP_NEEDS_MOUSE|QUIZ_STUCK|ERR_HEAL)/.test(n)) return 120000;
     return 45000;                               // UNKNOWN / no-marks / card-unreadable / loading-card / chapter-pending / RESCAN ...
   }
 

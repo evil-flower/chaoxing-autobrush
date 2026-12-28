@@ -54,6 +54,12 @@
 
 ## 免责声明 / Disclaimer
 
-本项目仅供本人学习使用，禁止用于代刷、商业用途或任何违反学校规定与平台服务条款的场景；使用者需自行承担由此产生的全部后果。
+- **项目处于开发阶段**：功能、稳定性与兼容性均未充分验证，可能出现误判、漏判、播放异常、卡死或数据错乱，不构成任何可靠性承诺。
+- **禁止用于考试及不正当行为**：不得用于考试、测验、竞赛、评分类任务、代刷、商业用途，或其他违反学校规定、课程要求与平台服务条款的场景。
+- **AI 生成准确率不高**：判题、答题与验证码识别依赖第三方 OpenAI 兼容模型，输出可能出错或答非所问，请勿把结果当作正确答案使用，更不要依赖它完成任何有考核性质的任务。
+- **风险自负**：由此产生的账号风控、成绩作废、纪律处分或其他任何后果均由使用者自行承担；原作者与维护者不对任何损失负责，也不提供保证或技术支持。
 
-> This project is for personal study only. Do not use it for paid coursework automation, commercial purposes, or any use that violates school policies or the platform's terms of service. You bear full responsibility for any consequences.
+> - **Work in progress**: Features, stability and compatibility are not thoroughly verified. Misdetection, skipped tasks, playback glitches, hangs or corrupted state may occur; there is no reliability guarantee.
+> - **No exams or misuse**: Do not use this project for exams, quizzes, graded assessments, competitions, paid coursework automation, commercial purposes, or any use that violates school policies, course requirements or the platform's terms of service.
+> - **Low AI accuracy**: Quiz answering and CAPTCHA recognition rely on a third-party OpenAI-compatible model. Outputs can be wrong or irrelevant; never treat them as correct answers or rely on them for any graded work.
+> - **Use at your own risk**: You alone bear all consequences, including account restrictions, voided grades or disciplinary action. The original author and maintainer accept no liability and provide no warranty or support.
